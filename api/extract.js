@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 // Proxy: keys are never logged or returned to the page.
 export const config = { maxDuration: 60 };
 
+const ENV = { claude: 'ANTHROPIC_API_KEY', openai: 'OPENAI_API_KEY', gemini: 'GEMINI_API_KEY', openrouter: 'OPENROUTER_API_KEY' };
 const HOSTS = {
   claude: 'https://api.anthropic.com/v1',
   openai: 'https://api.openai.com/v1',
@@ -85,14 +86,17 @@ export default async function handler(req, res) {
     return res.status(200).json({ saved: false });
   }
   const typed = action === 'saveKey' ? String(req.body.key || '').trim() : '';
-  const key = typed || saved(req, provider);
-  if (action === 'status') return res.status(200).json({ saved: Boolean(key) });
+  const own = typed || saved(req, provider);
+  const shared = process.env[ENV[provider]] || '';
+  const unlocked = !process.env.APP_PASSCODE || req.body.passcode === process.env.APP_PASSCODE;
+  const key = own || (unlocked ? shared : '');
+  if (action === 'status') return res.status(200).json({ saved: Boolean(own), shared: !own && Boolean(shared) && unlocked, locked: !own && Boolean(shared) && !unlocked });
   if (!key) return res.status(400).json({ error: 'Save an API key first.' });
   try {
     const headers = auth(provider, key);
     if (action === 'models' || action === 'saveKey') {
       const models = await listModels(provider, headers); // also checks the key works
-      res.setHeader('Set-Cookie', cookie(provider, seal(key)));
+      if (own) res.setHeader('Set-Cookie', cookie(provider, seal(own))); // never copy the shared key to a browser
       return res.status(200).json({ models });
     }
     if (!model || !Array.isArray(images) || !images.length || images.length > 4)

@@ -31,9 +31,12 @@ export default function App() {
   const [progress, setProgress] = useState(0);
   const [hasKey, setHasKey] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [shared, setShared] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [code, setCode] = useState('');
 
   async function api(payload) {
-    const res = await fetch('/api/extract', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ provider, ...payload }) });
+    const res = await fetch('/api/extract', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ provider, passcode: remember('passcode') || '', ...payload }) });
     const json = await res.json().catch(() => ({ error: `Server error (${res.status}).` }));
     if (!res.ok) throw new Error(json.error);
     return json;
@@ -49,14 +52,13 @@ export default function App() {
     try { await task(); } catch (e) { setError(e.message); }
     setBusy(false);
   }
-  useEffect(() => {
-    if (provider === 'free') return;
-    run(async () => {
-      const { saved } = await api({ action: 'status' });
-      setHasKey(saved);
-      if (saved) useModels((await api({ action: 'models' })).models);
-    });
-  }, [provider]);
+  const check = () => run(async () => {
+    const s = await api({ action: 'status' });
+    setHasKey(s.saved); setShared(s.shared); setLocked(s.locked);
+    if (s.saved || s.shared) useModels((await api({ action: 'models' })).models);
+    else if (s.locked && code) setError('Wrong passcode.');
+  });
+  useEffect(() => { if (provider !== 'free') check(); }, [provider]);
   const saveKey = () => run(async () => {
     const { models: list } = await api({ action: 'saveKey', key });
     setKey(''); setHasKey(true); setEditing(false); useModels(list);
@@ -64,8 +66,9 @@ export default function App() {
   const deleteKey = () => run(async () => {
     await api({ action: 'deleteKey' });
     setKey(''); setHasKey(false); setEditing(false); setModels([]); setModel('');
+    check();
   });
-  const choose = (p) => { remember('provider', p); setProvider(p); setKey(''); setHasKey(false); setEditing(false); setModels([]); setModel(''); setResult(null); setError(''); };
+  const choose = (p) => { remember('provider', p); setProvider(p); setKey(''); setHasKey(false); setShared(false); setLocked(false); setEditing(false); setModels([]); setModel(''); setResult(null); setError(''); };
 
   const pick = (list) => {
     const ok = [...list].filter((f) => /^(image\/(jpeg|png)|application\/pdf)$/.test(f.type));
@@ -110,7 +113,18 @@ export default function App() {
             </select>
           </label>
           {provider !== 'free' && (<>
-            {hasKey && !editing ? (
+            {locked && !hasKey && (<>
+              <label>Passcode for the shared key
+                <input type="password" value={code} onChange={(e) => setCode(e.target.value)} />
+              </label>
+              <button disabled={!code || busy} onClick={() => { remember('passcode', code); check(); }}>Unlock</button>
+            </>)}
+            {shared && !hasKey && !editing ? (
+              <div className="keyrow">
+                <span>Using the shared key</span>
+                <button onClick={() => setEditing(true)}>Use my own key</button>
+              </div>
+            ) : hasKey && !editing ? (
               <div className="keyrow">
                 <span>API key saved ••••••••</span>
                 <button disabled={busy} onClick={() => setEditing(true)}>Change key</button>

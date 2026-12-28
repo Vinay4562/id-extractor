@@ -14,3 +14,8 @@ Local run: `npm install`, then `npx vercel dev`.
 ## Saved keys (required setting)
 In Vercel add `COOKIE_SECRET` (any long random text, 32+ characters), then redeploy.
 Keys are saved per browser in an encrypted HttpOnly cookie, for up to 400 days from last use.
+
+## One key for every device (optional)
+In Vercel add any of ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY, then redeploy.
+Add APP_PASSCODE (long, not guessable) so strangers cannot use these keys. Each device enters it once.
+To change or remove a shared key, edit it in Vercel and redeploy.
