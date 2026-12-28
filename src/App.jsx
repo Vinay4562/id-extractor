@@ -8,7 +8,7 @@ const PROVIDERS = {
   free: 'Free, on this device', claude: 'Claude', openai: 'OpenAI', gemini: 'Gemini', openrouter: 'OpenRouter free models',
 };
 const NOTES = {
-  free: 'No key needed and your files stay in this browser. Less accurate: you fill in names and address.',
+  free: 'No key needed and your files stay in this browser. For Aadhaar, include a sharp view of the large QR code. First use downloads the models.',
   gemini: 'On Gemini\u2019s free tier, Google may use uploads and people may review them. Do not send real IDs on a free key.',
   openrouter: 'Free providers may log or train on uploads. Do not send real IDs.',
 };
@@ -53,7 +53,7 @@ export default function App() {
   async function extract() {
     setBusy(true); setError(''); setResult(null);
     try {
-      const images = await toImages(files);
+      const images = await toImages(files, provider === 'free' ? 2600 : 1600);
       if (provider === 'free') setResult(await ocr(images, setProgress));
       else {
         if (images.join('').length > 4_200_000) throw new Error('Files are too large. Upload fewer pages.');
