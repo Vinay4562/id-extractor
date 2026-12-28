@@ -10,3 +10,7 @@ Push this folder to GitHub, import it in Vercel (framework: Vite), Deploy. No en
 
 Keys are held only in the open page and pass through `/api/extract` without being stored.
 Local run: `npm install`, then `npx vercel dev`.
+
+## Saved keys (required setting)
+In Vercel add `COOKIE_SECRET` (any long random text, 32+ characters), then redeploy.
+Keys are saved per browser in an encrypted HttpOnly cookie, for up to 400 days from last use.

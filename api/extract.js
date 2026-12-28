@@ -1,4 +1,5 @@
-// Proxy: the visitor's key arrives per request and is never stored or logged.
+import crypto from 'node:crypto';
+// Proxy: keys are never logged or returned to the page.
 export const config = { maxDuration: 60 };
 
 const HOSTS = {
@@ -56,15 +57,44 @@ async function read(p, headers, model, type, images) {
   return d.choices?.[0]?.message?.content || '';
 }
 
+// Saved keys: AES-256-GCM encrypted inside an HttpOnly cookie, unreadable by page scripts.
+const secret = () => crypto.createHash('sha256').update(process.env.COOKIE_SECRET).digest();
+const seal = (text) => {
+  const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', secret(), iv);
+  const body = Buffer.concat([c.update(text, 'utf8'), c.final()]);
+  return Buffer.concat([iv, c.getAuthTag(), body]).toString('base64url');
+};
+const open = (value) => {
+  try {
+    const b = Buffer.from(value, 'base64url'), d = crypto.createDecipheriv('aes-256-gcm', secret(), b.subarray(0, 12));
+    d.setAuthTag(b.subarray(12, 28));
+    return d.update(b.subarray(28), undefined, 'utf8') + d.final('utf8');
+  } catch { return ''; }
+};
+const cookie = (p, value, age = 34560000) => `key_${p}=${value}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=${age}`;
+const saved = (req, p) => open(req.headers.cookie?.match(new RegExp(`(?:^|; )key_${p}=([^;]+)`))?.[1] || '');
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const { action, provider, model, type, images } = req.body || {};
-  const key = req.headers['x-user-key'];
-  if (!Object.hasOwn(HOSTS, provider) || !key) return res.status(400).json({ error: 'Choose a provider and paste its API key.' });
+  if (!process.env.COOKIE_SECRET) return res.status(500).json({ error: 'Add COOKIE_SECRET in Vercel, then redeploy.' });
+  if (!Object.hasOwn(HOSTS, provider)) return res.status(400).json({ error: 'Choose a provider.' });
+  if (action === 'deleteKey') {
+    res.setHeader('Set-Cookie', cookie(provider, '', 0));
+    return res.status(200).json({ saved: false });
+  }
+  const typed = action === 'saveKey' ? String(req.body.key || '').trim() : '';
+  const key = typed || saved(req, provider);
+  if (action === 'status') return res.status(200).json({ saved: Boolean(key) });
+  if (!key) return res.status(400).json({ error: 'Save an API key first.' });
   try {
     const headers = auth(provider, key);
-    if (action === 'models') return res.status(200).json({ models: await listModels(provider, headers) });
+    if (action === 'models' || action === 'saveKey') {
+      const models = await listModels(provider, headers); // also checks the key works
+      res.setHeader('Set-Cookie', cookie(provider, seal(key)));
+      return res.status(200).json({ models });
+    }
     if (!model || !Array.isArray(images) || !images.length || images.length > 4)
       return res.status(400).json({ error: 'Choose a model and upload a document.' });
     const out = await read(provider, headers, String(model), String(type).slice(0, 30), images);

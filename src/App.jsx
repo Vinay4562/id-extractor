@@ -1,6 +1,6 @@
 import { toImages } from './files.js';
 import { ocr } from './ocr.js';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 
 const TYPES = ['Auto detect', 'Aadhaar', 'PAN', 'Voter ID', 'Driving Licence', 'Passport', 'Other'];
@@ -13,6 +13,10 @@ const NOTES = {
   openrouter: 'Free providers may log or train on uploads. Do not send real IDs.',
 };
 
+const remember = (k, v) => {
+  try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; }
+};
+
 export default function App() {
   const [type, setType] = useState(TYPES[0]);
   const [files, setFiles] = useState([]);
@@ -20,29 +24,48 @@ export default function App() {
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
   const [copied, setCopied] = useState('');
-  const [provider, setProvider] = useState('free');
+  const [provider, setProvider] = useState(() => remember('provider') || 'free');
   const [key, setKey] = useState('');
   const [models, setModels] = useState([]);
   const [model, setModel] = useState('');
   const [progress, setProgress] = useState(0);
+  const [hasKey, setHasKey] = useState(false);
+  const [editing, setEditing] = useState(false);
 
   async function api(payload) {
-    const res = await fetch('/api/extract', { method: 'POST', headers: { 'content-type': 'application/json', 'x-user-key': key.trim() }, body: JSON.stringify({ provider, ...payload }) });
+    const res = await fetch('/api/extract', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ provider, ...payload }) });
     const json = await res.json().catch(() => ({ error: `Server error (${res.status}).` }));
     if (!res.ok) throw new Error(json.error);
     return json;
   }
 
-  async function loadModels() {
+  const useModels = (list) => {
+    const last = remember(`model-${provider}`);
+    setModels(list); setModel(list.includes(last) ? last : list.find((m) => /sonnet|flash|mini/.test(m)) || list[0] || '');
+    if (!list.length) setError('No usable models found for this key.');
+  };
+  async function run(task) {
     setBusy(true); setError('');
-    try {
-      const { models: list } = await api({ action: 'models' });
-      if (!list.length) throw new Error('No usable models found for this key.');
-      setModels(list); setModel(list.find((m) => /sonnet|flash|mini/.test(m)) || list[0]);
-    } catch (e) { setError(e.message); }
+    try { await task(); } catch (e) { setError(e.message); }
     setBusy(false);
   }
-  const choose = (p) => { setProvider(p); setKey(''); setModels([]); setModel(''); setResult(null); setError(''); };
+  useEffect(() => {
+    if (provider === 'free') return;
+    run(async () => {
+      const { saved } = await api({ action: 'status' });
+      setHasKey(saved);
+      if (saved) useModels((await api({ action: 'models' })).models);
+    });
+  }, [provider]);
+  const saveKey = () => run(async () => {
+    const { models: list } = await api({ action: 'saveKey', key });
+    setKey(''); setHasKey(true); setEditing(false); useModels(list);
+  });
+  const deleteKey = () => run(async () => {
+    await api({ action: 'deleteKey' });
+    setKey(''); setHasKey(false); setEditing(false); setModels([]); setModel('');
+  });
+  const choose = (p) => { remember('provider', p); setProvider(p); setKey(''); setHasKey(false); setEditing(false); setModels([]); setModel(''); setResult(null); setError(''); };
 
   const pick = (list) => {
     const ok = [...list].filter((f) => /^(image\/(jpeg|png)|application\/pdf)$/.test(f.type));
@@ -87,12 +110,23 @@ export default function App() {
             </select>
           </label>
           {provider !== 'free' && (<>
-            <label>API key
-              <input type="password" autoComplete="off" value={key} placeholder="Paste your key" onChange={(e) => { setKey(e.target.value); setModels([]); setModel(''); }} />
-            </label>
-            <button disabled={!key.trim() || busy} onClick={loadModels}>Load models</button>
+            {hasKey && !editing ? (
+              <div className="keyrow">
+                <span>API key saved ••••••••</span>
+                <button disabled={busy} onClick={() => setEditing(true)}>Change key</button>
+                <button disabled={busy} onClick={deleteKey}>Delete key</button>
+              </div>
+            ) : (<>
+              <label>API key
+                <input type="password" autoComplete="off" value={key} placeholder="Paste your key" onChange={(e) => setKey(e.target.value)} />
+              </label>
+              <div className="keyrow">
+                <button disabled={!key.trim() || busy} onClick={saveKey}>Save key</button>
+                {editing && <button onClick={() => { setEditing(false); setKey(''); }}>Cancel</button>}
+              </div>
+            </>)}
             {models.length > 0 && <label>Model
-              <select value={model} onChange={(e) => setModel(e.target.value)}>{models.map((m) => <option key={m}>{m}</option>)}</select>
+              <select value={model} onChange={(e) => { setModel(e.target.value); remember(`model-${provider}`, e.target.value); }}>{models.map((m) => <option key={m}>{m}</option>)}</select>
             </label>}
           </>)}
           {NOTES[provider] && <small>{NOTES[provider]}</small>}
